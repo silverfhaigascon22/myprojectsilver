@@ -1,6 +1,6 @@
 {
-  "name": "Secure Local Kanban Board",
-  "description": "A highly secure, offline-first Kanban board application with IndexedDB storage, Password Gate access control, and local attachments.",
+  "name": "AI Opportunity Hub",
+  "description": "An internal IT prioritization tool and task manager designed to act as an objective clearinghouse for enterprise AI initiatives.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

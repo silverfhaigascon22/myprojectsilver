@@ -1,642 +1,525 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from "react";
+import { UseCase, Department, Rating } from "./types";
+import AuthPage from "./components/AuthPage";
+import DashboardStats from "./components/DashboardStats";
+import IntakeForm from "./components/IntakeForm";
+import ScorecardModal from "./components/ScorecardModal";
+import { exportToCsv } from "./components/CsvExport";
 import { 
-  Shield, 
-  Lock, 
-  Unlock, 
-  Settings, 
-  Plus, 
+  Sparkles, 
+  LogOut, 
+  Download, 
+  RefreshCcw, 
   Search, 
-  Filter, 
-  Database,
-  RefreshCw,
-  FolderOpen,
-  CheckSquare,
-  ClipboardList,
-  Flame,
-  UserCheck,
-  Sparkles,
-  BookOpen,
-  ArrowRight,
-  HelpCircle,
-  Lightbulb
-} from 'lucide-react';
-import { Task, TaskStatus, TaskPriority, BoardColumn } from './types';
-import { getAllTasks, saveTask, deleteTask, getSetting } from './utils/db';
-import PasswordGate from './components/PasswordGate';
-import TaskCard from './components/TaskCard';
-import TaskModal from './components/TaskModal';
-import AdminPanel from './components/AdminPanel';
-import Column from './components/Column';
+  SlidersHorizontal,
+  FolderSync, 
+  AlertCircle,
+  TrendingUp,
+  Sliders,
+  AlertTriangle,
+  FolderDot
+} from "lucide-react";
 
 export default function App() {
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [boardName, setBoardName] = useState('Secure Business Board');
+  const [token, setToken] = useState<string | null>(() => localStorage.getItem("ai_hub_session_token"));
+  const [email, setEmail] = useState<string | null>(() => localStorage.getItem("ai_hub_session_email"));
   
-  // Modals status
-  const [selectedTask, setSelectedTask] = useState<Task | null>(null);
-  const [isCreatingTask, setIsCreatingTask] = useState(false);
-  const [initialStatusForNewTask, setInitialStatusForNewTask] = useState<TaskStatus>('backlog');
-  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
-  const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
+  const [useCases, setUseCases] = useState<UseCase[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   // Filters state
-  const [searchQuery, setSearchQuery] = useState('');
-  const [priorityFilter, setPriorityFilter] = useState<'all' | TaskPriority>('all');
-  const [assigneeFilter, setAssigneeFilter] = useState('all');
+  const [search, setSearch] = useState("");
+  const [filterDept, setFilterDept] = useState<string>("All");
+  const [filterRec, setFilterRec] = useState<string>("All");
+  const [filterStatus, setFilterStatus] = useState<string>("All");
+
+  // Selection state
+  const [selectedUseCase, setSelectedUseCase] = useState<UseCase | null>(null);
+  const [resetting, setResetting] = useState(false);
+
+  // Fetch opportunities
+  const fetchUseCases = async (activeToken: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/tasks", {
+        headers: {
+          Authorization: `Bearer ${activeToken}`
+        }
+      });
+      if (!res.ok) {
+        if (res.status === 401) {
+          // Token expired or invalid
+          handleLogout();
+          throw new Error("Session expired. Please log in again.");
+        }
+        const errData = await res.json();
+        throw new Error(errData.error || "Failed to load triage initiatives.");
+      }
+      const data = await res.json();
+      setUseCases(data);
+    } catch (err: any) {
+      setError(err.message || "Something went wrong.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    loadData();
-  }, []);
+    if (token) {
+      fetchUseCases(token);
+    }
+  }, [token]);
 
-  const loadData = async () => {
-    try {
-      const dbTasks = await getAllTasks();
-      setTasks(dbTasks);
-      
-      const savedName = await getSetting<string>('boardName');
-      if (savedName) {
-        setBoardName(savedName);
+  const handleAuthSuccess = (newToken: string, userEmail: string) => {
+    localStorage.setItem("ai_hub_session_token", newToken);
+    localStorage.setItem("ai_hub_session_email", userEmail);
+    setToken(newToken);
+    setEmail(userEmail);
+  };
+
+  const handleLogout = async () => {
+    if (token) {
+      try {
+        await fetch("/api/auth/logout", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        });
+      } catch (e) {
+        // Safe to ignore
       }
-    } catch (err) {
-      console.error('Database connection disruption on mount.', err);
     }
+    localStorage.removeItem("ai_hub_session_token");
+    localStorage.removeItem("ai_hub_session_email");
+    setToken(null);
+    setEmail(null);
+    setUseCases([]);
   };
 
-  const handleLogout = () => {
-    setIsAdmin(false);
-    setIsAdminPanelOpen(false);
-  };
-
-  // Status transitions
-  const handleMoveStatus = async (taskId: string, newStatus: TaskStatus) => {
-    const task = tasks.find((t) => t.id === taskId);
-    if (!task) return;
-
-    const updatedTask: Task = {
-      ...task,
-      status: newStatus,
-      updatedAt: Date.now(),
-    };
-
-    try {
-      await saveTask(updatedTask);
-      await loadData();
-    } catch (err) {
-      alert('Failed to update task position safely.');
-    }
-  };
-
-  const handleDragStart = (e: React.DragEvent, taskId: string) => {
-    e.dataTransfer.setData('text/plain', taskId);
-    e.dataTransfer.effectAllowed = 'move';
-  };
-
-  const handleDropTask = async (taskId: string, newStatus: TaskStatus) => {
-    if (!isAdmin) return;
-    await handleMoveStatus(taskId, newStatus);
-  };
-
-  const handleSaveTask = async (task: Task) => {
-    try {
-      await saveTask(task);
-      setSelectedTask(null);
-      setIsCreatingTask(false);
-      await loadData();
-    } catch (err) {
-      alert('Unable to persist task profile. Check hardware capacities.');
-    }
-  };
-
-  const handleDeleteTask = async (taskId: string) => {
-    if (!window.confirm('Are you absolutely sure you want to delete this task? This action cannot be undone.')) {
+  const handleResetUseCases = async () => {
+    if (!token) return;
+    if (!window.confirm("Are you sure you want to revert to the 30 standard template opportunities? This will erase custom scores and additions.")) {
       return;
     }
+
+    setResetting(true);
     try {
-      await deleteTask(taskId);
-      setSelectedTask(null);
-      await loadData();
-    } catch (err) {
-      alert('Task deletion disrupted.');
+      const res = await fetch("/api/tasks/reset", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
+      });
+      if (!res.ok) {
+        throw new Error("Reset operation failed.");
+      }
+      const data = await res.json();
+      setUseCases(data.useCases || []);
+      setSelectedUseCase(null);
+    } catch (err: any) {
+      alert(err.message);
+    } finally {
+      setResetting(false);
     }
   };
 
-  const handleLoadDemoData = async () => {
-    // Elegant mock base64 SVG preview image with gradient background
-    const sampleImageBase64 = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MDAiIGhlaWdodD0iMjAwIiB2aWV3Qm94PSIwIDAgNDAwIDIwMCI+PHJlY3Qgd2lkdGg9IjEwMCUiIGhlaWdodD0iMTAwJSIgZmlsbD0idXJsKCNnMSkiLz48ZGVmcz48bGluZWFyR3JhZGllbnQgb3V0ZXI9ImJvdW5kcyIgaWQ9ImcxIiB4MT0iMCUiIHkxPSIwJSIgeDI9IjEwMCUiIHkyPSIxMDAlIj48c3RvcCBvZmZzZXQ9IjAlIiBzdG9wLWNvbG9yPSIjMTBiOTgxIi8+PHN0b3Agb2Zmc2V0PSIxMDAlIiBzdG9wLWNvbG9yPSIjMDI4NGM3Ii8+PC9saW5lYXRHcmFkaWVudD48L2RlZnM+PGNpcmNsZSBjeD0iMjAwIiBjeT0iMTAwIiByPSI0NSIgZmlsbD0iI2ZmZmZmZiIgZmlsbC1vcGFjaXR5PSIwLjE1Ii8+PHRleHQgeD0iNTAlIiB5PSI0OCUiIGZpbGw9IiNmZmZmZmYiIGZvbnQtZmFtaWx5PSJzeXN0ZW0tdWksc2Fucy1zZXJpZiIgZm9udC1zaXplPSIxNiIgZm9udC13ZWlnaHQ9IjgwMCIgdGV4dC1hbmNob3I9Im1pZGRsZSI+T1BFUkFUSU9OQUwgV0lSRUZSQU1FPC90ZXh0Pjx0ZXh0IHg9IjUwJSIgeT0iNjQlIiBmaWxsPSIjYWFmZmRlIiBmb250LWZhbWlseT0ibW9ub3NwYWNlIiBmb250LXNpemU9IjExIiB0ZXh0LWFuY2hvcj0ibWlkZGxlIj5WMS4wIC0gU0VDVVJFIExPQ0FMPC90ZXh0Pjwvc3ZnPg==";
+  const handleAddTaskSuccess = (newUseCase: UseCase) => {
+    setUseCases(prev => [newUseCase, ...prev]);
+  };
 
-    const demoTasks: Task[] = [
-      {
-        id: 'demo-1',
-        title: 'Conduct Sandbox Static Application Security Testing (SAST)',
-        description: 'Verify all database stores stay compiled within client-side sandboxes. Ensure zero data transmissions or active external analytics triggers inside configuration layers.',
-        assignee: 'David (Security Lead)',
-        status: 'done',
-        priority: 'high',
-        dueDate: new Date(Date.now() - 24 * 3600 * 1000).toISOString().split('T')[0], // Yesterday
-        createdAt: Date.now() - 5 * 24 * 3600 * 1000,
-        updatedAt: Date.now() - 24 * 3600 * 1000,
-        attachments: [],
-      },
-      {
-        id: 'demo-2',
-        title: 'Design Client-Side High-Fidelity Board Layouts',
-        description: 'Implement soft premium styling borders, high contrast action sliders, filter badges, and reactive drop indications. Inspect image preview and filter interactions here.',
-        assignee: 'Sarah (Lead UX)',
-        status: 'in_progress',
-        priority: 'medium',
-        dueDate: new Date(Date.now() + 4 * 24 * 3600 * 1000).toISOString().split('T')[0], // 4 Days out
-        createdAt: Date.now() - 2 * 24 * 3600 * 1000,
-        updatedAt: Date.now(),
-        attachments: [
-          {
-            id: 'demo-attach-1',
-            name: 'ui-mockup-specification.png',
-            size: 14500,
-            type: 'image/png',
-            dataUrl: sampleImageBase64,
-            uploadedAt: Date.now(),
-          }
-        ],
-      },
-      {
-        id: 'demo-3',
-        title: 'Migrate State Handler from LocalStorage to IndexedDB',
-        description: 'Allows teams to attach large files (PDF specs, layout designs, screenshots) by removing the default 5MB limit. Limit single load sizes to 10MB to maintain high speed.',
-        assignee: 'Alex (Core Developer)',
-        status: 'backlog',
-        priority: 'low',
-        dueDate: new Date(Date.now() + 8 * 24 * 3600 * 1000).toISOString().split('T')[0],
-        createdAt: Date.now() - 24 * 3600 * 1000,
-        updatedAt: Date.now(),
-        attachments: [],
-      },
-      {
-        id: 'demo-4',
-        title: 'Audit Multi-format Local Decoders Security Standard',
-        description: 'Inject multi-file parser testing files. Verify PDF specifications, visual images, and textual logs are handled gracefully in IndexedDB store.',
-        assignee: 'Liam (Lead QA)',
-        status: 'review',
-        priority: 'high',
-        dueDate: new Date(Date.now() + 1 * 24 * 3600 * 1000).toISOString().split('T')[0],
-        createdAt: Date.now() - 3 * 24 * 3600 * 1000,
-        updatedAt: Date.now(),
-        attachments: [],
-      }
-    ];
-
-    try {
-      for (const t of demoTasks) {
-        await saveTask(t);
-      }
-      await loadData();
-    } catch (e) {
-      alert('Failed to pre-set sandbox task values.');
+  const handleUpdateTaskSuccess = (updatedUseCase: UseCase) => {
+    setUseCases(prev => prev.map(u => u.id === updatedUseCase.id ? updatedUseCase : u));
+    // If the currently open modal use case got updated, refresh selected state
+    if (selectedUseCase && selectedUseCase.id === updatedUseCase.id) {
+      setSelectedUseCase(updatedUseCase);
     }
   };
 
-  // Columns specification
-  const columns: BoardColumn[] = [
-    { 
-      id: 'backlog', 
-      title: 'Backlog', 
-      description: 'Pending operational task items', 
-      color: 'slate',
-      borderColor: 'border-t-zinc-400', 
-      bgColor: 'bg-zinc-50/40' 
-    },
-    { 
-      id: 'in_progress', 
-      title: 'In Progress', 
-      description: 'Active task operations', 
-      color: 'blue',
-      borderColor: 'border-t-sky-500', 
-      bgColor: 'bg-sky-50/10' 
-    },
-    { 
-      id: 'review', 
-      title: 'Review', 
-      description: 'Audit & verification stage', 
-      color: 'amber',
-      borderColor: 'border-t-amber-500', 
-      bgColor: 'bg-amber-50/10' 
-    },
-    { 
-      id: 'done', 
-      title: 'Done', 
-      description: 'Committed and secured task logs', 
-      color: 'emerald',
-      borderColor: 'border-t-emerald-500', 
-      bgColor: 'bg-emerald-50/15' 
-    },
-  ];
+  const handleDeleteTaskSuccess = (deletedId: string) => {
+    setUseCases(prev => prev.filter(u => u.id !== deletedId));
+    setSelectedUseCase(null);
+  };
 
-  // Derive assignees for filter listing
-  const uniqueAssignees = Array.from(
-    new Set(tasks.map((t) => t.assignee).filter((a): a is string => !!a && a !== 'Unassigned'))
-  );
+  if (!token || !email) {
+    return <AuthPage onAuthSuccess={handleAuthSuccess} />;
+  }
 
-  // Filter tasks computed list
-  const filteredTasks = tasks.filter((task) => {
+  // Pure Client Side dynamic filtering logic
+  const filteredUseCases = useCases.filter(uc => {
     const matchesSearch = 
-      task.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      task.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      task.assignee.toLowerCase().includes(searchQuery.toLowerCase());
+      uc.title.toLowerCase().includes(search.toLowerCase()) ||
+      uc.description.toLowerCase().includes(search.toLowerCase()) ||
+      (uc.targetTools && uc.targetTools.toLowerCase().includes(search.toLowerCase()));
 
-    const matchesPriority = priorityFilter === 'all' || task.priority === priorityFilter;
-    const matchesAssignee = assigneeFilter === 'all' || task.assignee === assigneeFilter;
+    const matchesDept = filterDept === "All" || uc.department === filterDept;
+    
+    const matchesRec = filterRec === "All" || uc.recommendation === filterRec;
 
-    return matchesSearch && matchesPriority && matchesAssignee;
+    const matchesStatus = filterStatus === "All" || uc.status === filterStatus;
+
+    return matchesSearch && matchesDept && matchesRec && matchesStatus;
   });
 
-  // Calculate Column counts
-  const getColCount = (status: TaskStatus) => tasks.filter((t) => t.status === status).length;
+  // Small helper for badge coloring in directory grid
+  const getBadgeStyles = (rec?: string) => {
+    switch (rec) {
+      case "PURSUE":
+        return {
+          bg: "bg-emerald-50 text-emerald-800 border-emerald-200/60",
+          dot: "bg-emerald-500",
+          icon: TrendingUp
+        };
+      case "PILOT":
+        return {
+          bg: "bg-indigo-50 text-indigo-800 border-indigo-200/60",
+          dot: "bg-indigo-500",
+          icon: Sliders
+        };
+      case "REFINE":
+        return {
+          bg: "bg-amber-50 text-amber-800 border-amber-200/60",
+          dot: "bg-amber-500",
+          icon: AlertTriangle
+        };
+      case "PARK":
+        return {
+          bg: "bg-slate-100 text-slate-700 border-slate-200",
+          dot: "bg-slate-400",
+          icon: FolderDot
+        };
+      default:
+        return {
+          bg: "bg-slate-50 text-slate-400 border-slate-100 border-dashed",
+          dot: "bg-slate-300",
+          icon: FolderSync
+        };
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-zinc-100 flex flex-col text-zinc-900 font-sans selection:bg-emerald-200">
-      
-      {/* Top Professional Security Banner Line */}
-      <div className="bg-zinc-950 text-white text-[10px] font-mono py-1.5 px-4 flex justify-between items-center border-b border-zinc-900 leading-none">
-        <div className="flex items-center gap-2">
-          <Shield className="w-3.5 h-3.5 text-emerald-400" />
-          <span className="tracking-widest uppercase font-semibold">Security Level: Strict Client-Side Isolation</span>
-        </div>
-        <div className="flex items-center gap-3">
-          <span>HOST: LOCAL SANDBOX</span>
-          <span className="text-emerald-400">● SECURE</span>
-        </div>
-      </div>
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-between" id="app-root">
+      {/* Decorative corporate top border line */}
+      <div className="h-1.5 bg-gradient-to-r from-emerald-500 via-teal-500 to-indigo-600 w-full" />
 
-      {/* Main Corporate Header */}
-      <header className="bg-white border-b-2 border-zinc-950 px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="bg-zinc-950 text-white p-2 border-2 border-zinc-950 shadow-[2px_2px_0px_0px_rgba(16,185,129,1)]">
-            <ClipboardList className="w-6 h-6 text-emerald-400" />
-          </div>
-          <div>
-            <h1 className="font-sans font-black text-xl tracking-tight leading-none text-zinc-900 flex items-center gap-2">
-              {boardName}
-            </h1>
-            <p className="text-[10px] font-mono text-zinc-400 mt-1 uppercase tracking-wider">
-              Protected Task Workspace
-            </p>
-          </div>
-        </div>
-
-        {/* Security / Admin Mode Toggles */}
-        <div className="flex flex-wrap items-center gap-3">
+      {/* Corporate Dashboard Header */}
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-xs">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-18 flex items-center justify-between">
           
-          {/* Mode Status Indicator */}
-          <div className={`flex items-center gap-1.5 font-mono text-xs px-3 py-1.5 border-2 border-zinc-950 shadow-[2px_2px_0px_0px_rgba(9,9,11,1)] ${
-            isAdmin ? 'bg-emerald-50 text-emerald-950' : 'bg-zinc-100 text-zinc-700'
-          }`}>
-            <span className={`w-2.5 h-2.5 rounded-full ${isAdmin ? 'bg-emerald-500 animate-pulse' : 'bg-zinc-400'}`} />
-            <span className="font-bold uppercase tracking-wider">
-              {isAdmin ? 'Admin Mode (Edit Authorized)' : 'Read-Only Mode'}
-            </span>
+          {/* Logo & Headline */}
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 bg-slate-900 rounded-xl border border-slate-950 flex items-center justify-center text-emerald-400">
+              <Sparkles className="w-5 h-5 animate-pulse" />
+            </div>
+            <div>
+              <h1 className="text-base font-extrabold tracking-tight text-slate-900 font-sans leading-none">
+                AI Opportunity Hub
+              </h1>
+              <p className="text-[10px] text-slate-400 font-mono mt-0.5 uppercase tracking-wider">
+                IT PRIORITIZATION DIRECTORY
+              </p>
+            </div>
           </div>
 
-          {/* Admin Toggle Access Button */}
-          {isAdmin ? (
-            <div className="flex gap-2">
-              <button
-                onClick={() => setIsAdminPanelOpen(true)}
-                className="bg-white hover:bg-zinc-100 text-zinc-900 font-mono font-bold text-xs py-1.5 px-3 border-2 border-zinc-950 shadow-[2px_2px_0px_0px_rgba(9,9,11,1)] active:translate-x-[1px] active:translate-y-[1px] cursor-pointer transition-all flex items-center gap-1.5"
-                title="Management Tools"
-              >
-                <Settings className="w-3.5 h-3.5 text-zinc-700" />
-                Registry Controls
-              </button>
+          {/* Core Session Admin Toolbar Actions */}
+          <div className="flex items-center gap-3" id="toolbar-actions">
+            
+            {/* Quick pre-seeded Reset */}
+            <button
+              onClick={handleResetUseCases}
+              disabled={resetting}
+              className="p-2 border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+              title="Reset workspace back to original 30 Canvas ideas"
+              id="reset-canvas-btn"
+            >
+              <RefreshCcw className={`w-3.5 h-3.5 text-slate-500 ${resetting ? "animate-spin" : ""}`} />
+              <span className="hidden sm:inline">Reset Standard Template</span>
+            </button>
 
+            {/* Export CSV tool */}
+            <button
+              onClick={() => exportToCsv(filteredUseCases)}
+              className="p-2 border border-slate-200 hover:bg-slate-50 text-slate-600 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer"
+              title="Export filtered directory layout row items to CSV file"
+              id="export-csv-btn"
+            >
+              <Download className="w-3.5 h-3.5 text-slate-500" />
+              <span className="hidden sm:inline">Export CSV</span>
+            </button>
+
+            <div className="h-6 w-px bg-slate-200" />
+
+            {/* User credentials & Logout */}
+            <div className="flex items-center gap-2.5">
+              <div className="hidden md:flex flex-col text-right">
+                <span className="text-xs font-semibold text-slate-800 leading-none">Session Active</span>
+                <span className="text-[10px] text-slate-500 font-mono mt-0.5">{email}</span>
+              </div>
               <button
                 onClick={handleLogout}
-                className="bg-zinc-950 text-white font-mono font-bold text-xs py-1.5 px-3 border-2 border-zinc-950 hover:bg-zinc-800 transition-all flex items-center gap-1.5 cursor-pointer"
-                title="Lock administrative mode"
+                className="p-2 hover:bg-rose-50 text-slate-500 hover:text-rose-600 border border-transparent hover:border-rose-100 rounded-lg transition-all cursor-pointer"
+                title="Disconnect from Priorities Hub"
+                id="logout-btn"
               >
-                <Lock className="w-3.5 h-3.5 text-rose-400" />
-                Lock Board
+                <LogOut className="w-4 h-4" />
               </button>
             </div>
-          ) : (
-            <button
-              onClick={() => setIsPasswordModalOpen(true)}
-              className="bg-zinc-950 text-white font-mono font-bold text-xs py-1.5 px-4 border-2 border-zinc-950 hover:bg-zinc-800 shadow-[2px_2px_0px_0px_rgba(9,9,11,1)] active:translate-x-[1px] active:translate-y-[1px] transition-all flex items-center gap-1.5 cursor-pointer"
-              title="Unlock to add, edit or move tasks"
-            >
-              <Unlock className="w-3.5 h-3.5 text-emerald-400" />
-              Unlock Admin
-            </button>
-          )}
+
+          </div>
         </div>
       </header>
 
-      {/* Collapsible Stats Summary Panel with Visual Progress */}
-      <div className="bg-zinc-50 border-b border-zinc-200 px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-6 text-xs font-mono">
-          <div className="flex items-center gap-2">
-            <ClipboardList className="w-4 h-4 text-emerald-600" />
-            <span>Workspace Density: <strong className="text-zinc-900">{tasks.length} {tasks.length === 1 ? 'Task' : 'Tasks'}</strong></span>
-          </div>
-          
-          {/* Dynamic Completion Progress Bar */}
-          {tasks.length > 0 && (
-            <div className="flex items-center gap-3">
-              <span className="text-zinc-500">Board Progress:</span>
-              <div className="w-32 bg-zinc-200 h-2 rounded-full overflow-hidden border border-zinc-300">
-                <div 
-                  className="bg-emerald-500 h-full transition-all duration-500"
-                  style={{ width: `${Math.round((getColCount('done') / tasks.length) * 100)}%` }}
-                />
-              </div>
-              <strong className="text-zinc-900">
-                {Math.round((getColCount('done') / tasks.length) * 100)}% Complete
-              </strong>
-            </div>
-          )}
-
-          <div className="hidden md:flex items-center gap-4 text-[11px] text-zinc-500 divide-x divide-zinc-200">
-            <span className="pl-0 text-amber-700">Backlog ({getColCount('backlog')})</span>
-            <span className="pl-3 text-sky-700">Active ({getColCount('in_progress')})</span>
-            <span className="pl-3 text-indigo-700">Audit ({getColCount('review')})</span>
-            <span className="pl-3 text-emerald-700">Complete ({getColCount('done')})</span>
-          </div>
-        </div>
-
-        {/* Local Storage System Diagnostics */}
-        <div className="flex items-center justify-between sm:justify-end gap-4 text-[11px] font-mono">
-          <div className="flex items-center gap-1.5 text-zinc-500 bg-zinc-100 border border-zinc-200 rounded px-2.5 py-1">
-            <Database className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Sandbox IDB Cache: <strong className="text-zinc-700">Operational</strong></span>
-          </div>
-
-          <button 
-            onClick={loadData}
-            className="p-1 px-2 hover:bg-zinc-200/60 rounded transition-all text-zinc-600 hover:text-zinc-900 flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider cursor-pointer"
-            title="Perform manual sync with IndexedDB cache"
-          >
-            <RefreshCw className="w-3.5 h-3.5 text-zinc-400" />
-            Sync
-          </button>
-        </div>
-      </div>
-
-      {/* Toolbar / Advanced Filters Container */}
-      <section className="bg-white border-b border-zinc-200 p-4 px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+      {/* Main Workspace Arena */}
+      <main className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1 space-y-8">
         
-        {/* Search Input */}
-        <div className="relative max-w-sm w-full">
-          <span className="absolute inset-y-0 left-0 pl-3.5 flex items-center text-zinc-400">
-            <Search className="w-4 h-4" />
-          </span>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search specs, title, assignee name..."
-            className="pl-9.5 pr-8 py-2 w-full text-xs font-sans rounded-lg border border-zinc-300 placeholder:text-zinc-400 focus:outline-none focus:border-zinc-950 bg-zinc-50/50 focus:bg-white transition-all shadow-sm"
-          />
-          {searchQuery && (
+        {/* Error notification bar */}
+        {error && (
+          <div className="p-4 bg-rose-50 border border-rose-100 rounded-xl text-rose-700 text-sm flex gap-3 items-center" id="global-error">
+            <AlertCircle className="w-5 h-5 text-rose-500 shrink-0" />
+            <span className="leading-snug">{error}</span>
             <button 
-              onClick={() => setSearchQuery('')}
-              className="absolute inset-y-0 right-0 pr-3 flex items-center text-xs text-zinc-400 hover:text-zinc-700"
+              onClick={() => fetchUseCases(token)} 
+              className="text-xs font-bold text-rose-800 underline ml-auto cursor-pointer"
             >
-              Clear
+              Retry
             </button>
-          )}
-        </div>
-
-        {/* Clean Interactive Visual Filter Chips & Badges */}
-        <div className="flex flex-wrap items-center gap-5 text-xs">
-          
-          {/* Priority Chips Selection block */}
-          <div className="flex items-center gap-2">
-            <span className="text-zinc-500 font-mono text-[11px] uppercase tracking-wider">Priority:</span>
-            <div className="flex bg-zinc-100 p-0.5 rounded-lg border border-zinc-200">
-              {(['all', 'high', 'medium', 'low'] as const).map((p) => {
-                const isActive = priorityFilter === p;
-                const labels: Record<string, string> = {
-                  all: 'All',
-                  high: '🔴 High',
-                  medium: '🟡 Medium',
-                  low: '⚪ Low'
-                };
-                return (
-                  <button
-                    key={p}
-                    onClick={() => setPriorityFilter(p)}
-                    className={`px-3 py-1 text-[11px] font-medium rounded-md transition-all cursor-pointer ${
-                      isActive 
-                        ? 'bg-white text-zinc-950 shadow-[0_1px_3px_rgba(0,0,0,0.05)] font-bold' 
-                        : 'text-zinc-500 hover:text-zinc-800'
-                    }`}
-                  >
-                    {labels[p]}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Unique Assignee Chips Circle Selection */}
-          <div className="flex items-center gap-2">
-            <span className="text-zinc-500 font-mono text-[11px] uppercase tracking-wider">Assignee:</span>
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <button
-                onClick={() => setAssigneeFilter('all')}
-                className={`px-3 py-1 text-[11px] font-medium rounded-lg border transition-all cursor-pointer ${
-                  assigneeFilter === 'all'
-                    ? 'bg-zinc-900 text-white border-zinc-900 shadow-sm'
-                    : 'bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300'
-                }`}
-              >
-                Everyone
-              </button>
-              {uniqueAssignees.map((assignee: string) => {
-                const isActive = assigneeFilter === assignee;
-                return (
-                  <button
-                    key={assignee}
-                    onClick={() => setAssigneeFilter(assignee)}
-                    className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border transition-all cursor-pointer flex items-center gap-1.5 ${
-                      isActive
-                        ? 'bg-emerald-700 text-white border-emerald-700 shadow-sm'
-                        : 'bg-white text-zinc-600 border-zinc-200 hover:border-zinc-300'
-                    }`}
-                  >
-                    <div className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[8px] font-bold shrink-0 ${
-                      isActive ? 'bg-emerald-800 text-white' : 'bg-zinc-100 text-zinc-600 border border-zinc-200'
-                    }`}>
-                      {assignee.charAt(0).toUpperCase()}
-                    </div>
-                    {assignee}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {(priorityFilter !== 'all' || assigneeFilter !== 'all' || searchQuery) && (
-            <button
-              onClick={() => {
-                setPriorityFilter('all');
-                setAssigneeFilter('all');
-                setSearchQuery('');
-              }}
-              className="text-[11px] font-mono font-bold text-rose-600 hover:text-rose-800 bg-rose-50 border border-rose-100 px-2 py-1 rounded hover:bg-rose-100 transition-all cursor-pointer"
-            >
-              Reset Filters
-            </button>
-          )}
-        </div>
-      </section>
-
-      {/* Multi-Column Main Kanban Board Workspace */}
-      <main className="flex-1 p-6 overflow-x-auto min-w-[1024px]">
-        
-        {/* Onboarding Welcome Guide Card Banner */}
-        {tasks.length === 0 && (
-          <div className="mb-6 bg-gradient-to-r from-emerald-50 via-teal-50 to-blue-50 border border-teal-200/80 p-6 rounded-2xl shadow-sm">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-              <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <div className="bg-emerald-600 text-white p-1.5 rounded-lg shrink-0">
-                    <Sparkles className="w-5 h-5 animate-pulse" />
-                  </div>
-                  <h2 className="font-sans font-black text-lg text-zinc-900 tracking-tight">
-                    Welcome to Your Secure Workspace Board!
-                  </h2>
-                </div>
-                <p className="text-zinc-600 text-xs font-sans max-w-2xl leading-relaxed">
-                  This board runs on an <strong>encrypted local-first architecture</strong>, persisting everything in your browser's IndexedDB cache. Attach high-fidelity PNG mockups, track priorities, and manage status cards instantly.
-                </p>
-                <div className="flex items-center gap-6 pt-1 text-[11px] font-mono text-zinc-500">
-                  <span className="flex items-center gap-1">
-                    <Shield className="w-3.5 h-3.5 text-emerald-600" />
-                    Strict Privacy Mode
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <Database className="w-3.5 h-3.5 text-blue-600" />
-                    IndexedDB Verified
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <Lock className="w-3.5 h-3.5 text-indigo-500" />
-                    Password Secured
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
-                <button
-                  onClick={handleLoadDemoData}
-                  className="bg-emerald-700 hover:bg-emerald-800 text-white font-sans font-bold text-xs px-4 py-2.5 rounded-xl shadow-md cursor-pointer transition-all flex items-center justify-center gap-2 group"
-                >
-                  <Sparkles className="w-4 h-4 text-emerald-300 group-hover:rotate-12 transition-transform" />
-                  Initialize Professional Demo Board
-                  <ArrowRight className="w-4 h-4 text-white group-hover:translate-x-0.5 transition-transform" />
-                </button>
-                
-                {!isAdmin && (
-                  <button
-                    onClick={() => setIsPasswordModalOpen(true)}
-                    className="bg-white hover:bg-zinc-50 text-zinc-900 border border-zinc-200 font-sans font-bold text-xs px-4 py-2.5 rounded-xl shadow-sm cursor-pointer transition-all flex items-center justify-center gap-1.5"
-                  >
-                    <Unlock className="w-4 h-4 text-zinc-400" />
-                    Unlock Admin Access
-                  </button>
-                )}
-              </div>
-            </div>
           </div>
         )}
 
-        <div className="grid grid-cols-4 gap-6 h-full items-start">
-          
-          {columns.map((column) => {
-            const columnTasks = filteredTasks.filter((t) => t.status === column.id);
+        {/* Dynamic visual KPI analytics charts */}
+        <DashboardStats useCases={useCases} />
 
-            return (
-              <div key={column.id} className="h-full">
-                <Column
-                  column={column}
-                  tasks={columnTasks}
-                  isAdmin={isAdmin}
-                  onAddTask={(status) => {
-                    setInitialStatusForNewTask(status);
-                    setIsCreatingTask(true);
-                  }}
-                  onDropTask={handleDropTask}
-                >
-                  <div className="space-y-4">
-                    {columnTasks.map((task) => (
-                      <TaskCard
-                        key={task.id}
-                        task={task}
-                        isAdmin={isAdmin}
-                        onViewDetails={(t) => setSelectedTask(t)}
-                        onEdit={(t) => setSelectedTask(t)}
-                        onDelete={(id) => { handleDeleteTask(id); }}
-                        onMoveStatus={(id, newStatus) => { handleMoveStatus(id, newStatus); }}
-                        onDragStart={handleDragStart}
-                      />
-                    ))}
-                  </div>
-                </Column>
-              </div>
-            );
-          })}
-          
+        {/* Directory header line & Idea logging launcher */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-5 pt-2">
+          <div>
+            <h2 className="text-lg font-extrabold tracking-tight text-slate-900" id="case-directory-title">
+              Demands Evaluation Directory
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              Select any initiative cards down below to scorecard ratings or delete them contextually.
+            </p>
+          </div>
+
+          {/* New Custom idea Intake Modal trigger */}
+          <IntakeForm token={token} onAddSuccess={handleAddTaskSuccess} />
         </div>
+
+        {/* Directory Filters bar */}
+        <div className="bg-white border border-slate-200 px-5 py-4.5 rounded-xl space-y-4" id="directory-filters">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
+            
+            {/* Search Box inputs */}
+            <div className="md:col-span-4 relative">
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search by Title, description, or tools..."
+                className="w-full pl-10 pr-4 py-2 border border-slate-200 rounded-lg text-sm bg-slate-50/50 hover:bg-slate-50 focus:outline-hidden focus:border-slate-400 focus:bg-white focus:ring-1 focus:ring-slate-400 transition-all text-slate-900"
+              />
+            </div>
+
+            {/* Department dropdown */}
+            <div className="md:col-span-3">
+              <div className="flex items-center gap-1.5">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider font-mono">Department</label>
+              </div>
+              <select
+                value={filterDept}
+                onChange={(e) => setFilterDept(e.target.value)}
+                className="w-full mt-1.5 text-xs bg-white border border-slate-200 rounded-lg px-2.5 py-2 focus:outline-hidden text-slate-700 font-medium"
+              >
+                <option value="All">All Corporate Division Scope</option>
+                <option value="IT">IT Division</option>
+                <option value="HR">HR Division</option>
+                <option value="Finance">Finance Division</option>
+                <option value="Marketing">Marketing Division</option>
+                <option value="Sales">Sales Division</option>
+                <option value="Admin">Admin & Operations</option>
+                <option value="Other">Other Miscellaneous</option>
+              </select>
+            </div>
+
+            {/* Triage Recommendation decision type */}
+            <div className="md:col-span-3">
+              <div className="flex items-center gap-1.5">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider font-mono">Triage Recommendation</label>
+              </div>
+              <select
+                value={filterRec}
+                onChange={(e) => setFilterRec(e.target.value)}
+                className="w-full mt-1.5 text-xs bg-white border border-slate-200 rounded-lg px-2.5 py-2 focus:outline-hidden text-slate-700 font-medium"
+              >
+                <option value="All">All Matrix Triage Category</option>
+                <option value="PURSUE">PURSUE (High ROI/Certainty)</option>
+                <option value="PILOT">PILOT (High Potential & Risk)</option>
+                <option value="REFINE">REFINE (High Hurdle / Review)</option>
+                <option value="PARK">PARK (Low Margin / Shelfed)</option>
+              </select>
+            </div>
+
+            {/* Evaluation checklist status filter */}
+            <div className="md:col-span-2">
+              <div className="flex items-center gap-1.5">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider font-mono">Evaluation State</label>
+              </div>
+              <div className="grid grid-cols-3 gap-1 p-0.5 bg-slate-100 rounded-lg mt-1.5">
+                {[
+                  { value: "All", text: "All" },
+                  { value: "Unevaluated", text: "New" },
+                  { value: "Evaluated", text: "Done" }
+                ].map(item => (
+                  <button
+                    key={item.value}
+                    onClick={() => setFilterStatus(item.value)}
+                    className={`py-1 text-center text-[10px] font-bold rounded-md select-none transition-all ${
+                      filterStatus === item.value 
+                        ? "bg-white text-slate-900 shadow-xs" 
+                        : "text-slate-500 hover:text-slate-900"
+                    }`}
+                  >
+                    {item.text}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+          </div>
+
+          {/* Counts of active filter matches */}
+          <div className="flex justify-between items-center text-[11px] text-slate-400 border-t border-slate-100 pt-3">
+            <span>
+              Showing <b className="text-slate-700">{filteredUseCases.length}</b> of <b className="text-slate-700">{useCases.length}</b> opportunities matching search filters
+            </span>
+            {search || filterDept !== "All" || filterRec !== "All" || filterStatus !== "All" ? (
+              <button
+                onClick={() => {
+                  setSearch("");
+                  setFilterDept("All");
+                  setFilterRec("All");
+                  setFilterStatus("All");
+                }}
+                className="text-emerald-600 hover:text-emerald-700 font-bold underline cursor-pointer"
+              >
+                Clear all active search filters
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Grid display list of evaluate initiatives */}
+        {loading ? (
+          <div className="flex flex-col items-center justify-center py-20 bg-white border border-slate-200 rounded-xl">
+            <span className="w-8 h-8 border-4 border-emerald-500/10 border-t-emerald-500 rounded-full animate-spin" />
+            <p className="text-xs text-slate-400 font-mono mt-3.5">Assembling directory portfolio data...</p>
+          </div>
+        ) : filteredUseCases.length === 0 ? (
+          <div className="text-center py-16 px-6 bg-white border border-slate-200 rounded-xl" id="empty-directory-panel">
+            <FolderSync className="w-10 h-10 text-slate-300 mx-auto mb-4" />
+            <h4 className="text-sm font-bold text-slate-800">No initiatives match filters</h4>
+            <p className="text-xs text-slate-400 max-w-sm mx-auto mt-1 leading-snug">
+              Modify search settings or tap Submit Opportunity to log key target demands received from departments.
+            </p>
+            {useCases.length === 0 && (
+              <button
+                onClick={handleResetUseCases}
+                className="mt-4 px-3.5 py-1.5 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold rounded-lg transition-all"
+              >
+                Load the 30 standard Strategy Canvas quick-wins
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" id="usecase-grid">
+            {filteredUseCases.map((uc) => {
+              const bgBadge = getBadgeStyles(uc.recommendation);
+              const BadgeIcon = bgBadge.icon;
+              return (
+                <div
+                  key={uc.id}
+                  onClick={() => setSelectedUseCase(uc)}
+                  className="bg-white border border-slate-200 rounded-2xl p-5 hover:shadow-xl hover:border-slate-300/80 transition-all cursor-pointer flex flex-col justify-between group"
+                  id={`task-card-${uc.id}`}
+                >
+                  <div className="space-y-3">
+                    
+                    {/* Header: Dept Tag & Triage outcomes */}
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-slate-500 font-mono bg-slate-100 px-2 py-0.5 rounded">
+                        {uc.department} Div.
+                      </span>
+
+                      {/* Priorities badge layout */}
+                      <span className={`px-2 py-0.5 rounded-md font-bold uppercase font-mono flex items-center gap-1 border ${bgBadge.bg}`}>
+                        <span className={`w-1.5 h-1.5 rounded-full ${bgBadge.dot}`} />
+                        <span>{uc.recommendation && uc.status === "Evaluated" ? uc.recommendation : "Unevaluated"}</span>
+                      </span>
+                    </div>
+
+                    {/* Title & Description excerpt */}
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 group-hover:text-emerald-700 leading-snug transition-colors line-clamp-1">
+                        {uc.title}
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-1.5 leading-relaxed line-clamp-3">
+                        {uc.description}
+                      </p>
+                    </div>
+
+                  </div>
+
+                  {/* Footer metadata block */}
+                  <div className="mt-5 pt-3.5 border-t border-slate-100 flex items-center justify-between">
+                    {/* Proposed target tooling */}
+                    <span className="text-[10px] text-slate-400 font-mono truncate max-w-36">
+                      {uc.targetTools ? `Stack: ${uc.targetTools}` : "No tool specified"}
+                    </span>
+
+                    {/* Tiny scorecards mini pill */}
+                    {uc.status === "Evaluated" && uc.scores ? (
+                      <div className="flex items-center gap-1.5 text-[9px] font-mono font-medium text-slate-500 bg-slate-50 px-2 py-0.5 rounded border border-slate-100">
+                        <span title="Reach">R:{uc.scores.reach[0]}</span>
+                        <span className="text-slate-300">|</span>
+                        <span title="Impact">I:{uc.scores.impact[0]}</span>
+                        <span className="text-slate-300">|</span>
+                        <span title="Feasibility">F:{uc.scores.feasibility[0]}</span>
+                      </div>
+                    ) : (
+                      <span className="text-[10px] text-emerald-600 font-bold hover:underline">
+                        Start Triage →
+                      </span>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
       </main>
 
-      {/* Main Board Footer Disclaimer */}
-      <footer className="bg-white border-t border-zinc-300 p-4 text-center text-[10px] font-mono text-zinc-400">
-        <div>
-          SECURE ENCRYPTED LOCAL WORKSPACE — ALL REVIEWS, TASKS, AND BASE64 ATTACHMENTS ARE SAVED CLIENT-SIDE VIA INDEXEDDB. NO REMOTE TELEMETRY LOGS OR SERVER CLOUD SYNC.
+      {/* Slide score overlay modal portal */}
+      <ScorecardModal
+        useCase={selectedUseCase}
+        onClose={() => setSelectedUseCase(null)}
+        onUpdateSuccess={handleUpdateTaskSuccess}
+        onDeleteSuccess={handleDeleteTaskSuccess}
+        token={token}
+      />
+
+      {/* Persistent global footer credits */}
+      <footer className="bg-white border-t border-slate-200 mt-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col md:flex-row items-center justify-between text-[11px] text-slate-400 font-mono gap-3">
+          <p>© 2026 AI Opportunity Hub • Private CIO and IT Enterprise console.</p>
+          <p>Powered by Node.js, Express, React, and Antigravity builder.</p>
         </div>
       </footer>
-
-      {/* Modals & Gates rendering */}
-
-      {/* Password unlock Modal */}
-      {isPasswordModalOpen && (
-        <PasswordGate
-          onUnlock={(unlocked) => setIsAdmin(unlocked)}
-          onClose={() => setIsPasswordModalOpen(false)}
-          isAdmin={isAdmin}
-        />
-      )}
-
-      {/* Admin Panel Configuration Modal */}
-      {isAdminPanelOpen && (
-        <AdminPanel
-          boardName={boardName}
-          onBoardNameChange={(newName) => setBoardName(newName)}
-          onRefreshData={loadData}
-          onClose={() => setIsAdminPanelOpen(false)}
-        />
-      )}
-
-      {/* Task Creation Modal */}
-      {isCreatingTask && (
-        <TaskModal
-          task={null}
-          initialStatus={initialStatusForNewTask}
-          isAdmin={isAdmin}
-          onClose={() => setIsCreatingTask(false)}
-          onSave={handleSaveTask}
-        />
-      )}
-
-      {/* Task Detail / Editing Modal */}
-      {selectedTask && (
-        <TaskModal
-          task={selectedTask}
-          isAdmin={isAdmin}
-          onClose={() => setSelectedTask(null)}
-          onSave={handleSaveTask}
-        />
-      )}
-
     </div>
   );
 }

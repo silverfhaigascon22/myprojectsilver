@@ -1,53 +1,35 @@
-export type TaskStatus = 'backlog' | 'in_progress' | 'review' | 'done';
-export type TaskPriority = 'low' | 'medium' | 'high';
+export type Department = 'IT' | 'HR' | 'Finance' | 'Marketing' | 'Sales' | 'Admin' | 'Other';
 
-export interface TaskAttachment {
-  id: string;
-  name: string;
-  size: number;
-  type: string;
-  dataUrl: string; // Base64 data URL
-  uploadedAt: number;
+export type Rating = 'High' | 'Medium' | 'Low';
+
+export type Recommendation = 'PURSUE' | 'PILOT' | 'REFINE' | 'PARK';
+
+export interface Scorecard {
+  reach: Rating;
+  impact: Rating;
+  feasibility: Rating;
 }
 
-export interface Task {
+export interface UseCase {
   id: string;
+  userId: string;
+  department: Department;
   title: string;
   description: string;
-  assignee: string;
-  status: TaskStatus;
-  priority: TaskPriority;
-  dueDate: string; // YYYY-MM-DD format
-  createdAt: number;
-  updatedAt: number;
-  attachments: TaskAttachment[];
+  targetTools?: string;
+  status: 'Unevaluated' | 'Evaluated';
+  scores?: Scorecard;
+  recommendation?: Recommendation;
+  createdAt: string;
 }
 
-export interface BoardColumn {
-  id: TaskStatus;
-  title: string;
-  description: string;
-  color: string;
-  borderColor: string;
-  bgColor: string;
+export interface User {
+  id: string;
+  email: string;
+  role?: string;
 }
 
-export interface UserSession {
-  isAdmin: boolean;
-  unlockedAt: number | null;
-}
-
-export interface DbSettings {
-  passwordHash: string | null;
-  passwordSalt: string | null;
-  boardName: string;
-}
-
-export interface BoardStats {
-  totalTasks: number;
-  backlogTasks: number;
-  inProgressTasks: number;
-  reviewTasks: number;
-  doneTasks: number;
-  totalAttachmentsSize: number; // in bytes
+export interface AuthResponse {
+  user: User;
+  token: string;
 }
