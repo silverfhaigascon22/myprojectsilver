@@ -1,0 +1,6 @@
+{
+  "name": "Secure Local Kanban Board",
+  "description": "A highly secure, offline-first Kanban board application with IndexedDB storage, Password Gate access control, and local attachments.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
